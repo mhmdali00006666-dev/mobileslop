@@ -31,6 +31,8 @@ jobs:
           ls -lah "$HOME/.local/share/godot/export_templates/4.7.2.stable"
           test -f "$HOME/.local/share/godot/export_templates/4.7.2.stable/web_nothreads_debug.zip"
           test -f "$HOME/.local/share/godot/export_templates/4.7.2.stable/web_nothreads_release.zip"
+      - name: Headless gameplay smoke test
+        run: timeout 50s godot --headless --path . -- --autopilot --duration 25
       - name: Export Web
         run: godot --headless --path . --editor --quit && mkdir -p build && godot --headless --verbose --path . --export-release "Web" build/index.html
       - name: Prepare Pages artifact
