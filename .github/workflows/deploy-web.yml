@@ -33,6 +33,19 @@ jobs:
           test -f "$HOME/.local/share/godot/export_templates/4.7.2.stable/web_nothreads_release.zip"
       - name: Import project and register global classes
         run: godot --headless --path . --editor --quit
+      - name: Baseline benchmark (before optimization)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p /tmp/lane-rush-baseline
+          git fetch --no-tags --depth=1 origin 49f35e2d3d0279e80cc3f76a6fcb84f7a2ef85f4
+          git archive FETCH_HEAD | tar -x -C /tmp/lane-rush-baseline
+          godot --headless --path /tmp/lane-rush-baseline --editor --quit
+          timeout 50s godot --headless --path /tmp/lane-rush-baseline -- --autopilot --duration 20 --perf-overlay 2>&1 | tee /tmp/baseline-benchmark.log
+          if grep -E "SCRIPT ERROR:|ERROR: Failed to load script|ERROR: Invalid call" /tmp/baseline-benchmark.log; then
+            echo "Baseline benchmark produced script/runtime errors."
+            exit 1
+          fi
       - name: Headless gameplay smoke test
         shell: bash
         run: |
@@ -42,6 +55,30 @@ jobs:
             echo "Gameplay smoke test produced script/runtime errors."
             exit 1
           fi
+      - name: Compare baseline and optimized CPU/physics timings
+        run: |
+          python3 - <<'PY'
+          import re
+          import statistics
+          from pathlib import Path
+
+          pattern = re.compile(r"\\[perf\\] fps=([0-9.]+) frame_avg=([0-9.]+)ms frame_max=([0-9.]+)ms cpu=([0-9.]+)ms physics=([0-9.]+)ms draw_calls=([0-9]+) objects=([0-9]+) primitives=([0-9]+) targets=([0-9]+)")
+          def read(path):
+              rows = []
+              for line in Path(path).read_text(errors="replace").splitlines():
+                  m = pattern.search(line)
+                  if m:
+                      rows.append([float(x) for x in m.groups()])
+              if len(rows) < 5:
+                  raise SystemExit(f"Not enough profiler samples in {path}: {len(rows)}")
+              return rows
+          before = read("/tmp/baseline-benchmark.log")
+          after = read("/tmp/gameplay-smoke.log")
+          labels = ["FPS", "frame_avg_ms", "frame_max_ms", "CPU_ms", "physics_ms", "draw_calls", "objects", "primitives", "targets"]
+          for i, label in enumerate(labels):
+              print(f"[A/B] {label}: before={statistics.median(r[i] for r in before):.2f} after={statistics.median(r[i] for r in after):.2f}")
+          print("[A/B] GPU frame time is unavailable in the headless Compatibility-renderer benchmark; draw/object/primitive counters are expected to be zero there.")
+          PY
       - name: Export Web
         run: mkdir -p build && godot --headless --verbose --path . --export-release "Web" build/index.html
       - name: Prepare Pages artifact
