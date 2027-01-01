@@ -42,7 +42,7 @@ func _ready() -> void:
 	add_child(_model)
 	_model.rotation.y = PI    # face +Z (toward the player)
 	_rig = Rig.new(_model)
-	_rig.set_shadow(true)
+	_rig.set_shadow(is_brute or is_boss)
 	_home_x = position.x
 	if is_boss:
 		hit_radius = 2.1
@@ -114,7 +114,8 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 	var stride := speed / 1.6
-	_rig.shamble(_t * stride, _phase, _limp, is_brute)
+	if absf(dz) <= 55.0:
+		_rig.shamble(_t * stride, _phase, _limp, is_brute)
 	_groan_timer -= delta
 	if _groan_timer <= 0.0 and dz > -30.0:
 		_groan_timer = randf_range(3.0, 9.0)
@@ -122,7 +123,7 @@ func _process(delta: float) -> void:
 			Sfx.play("brute_roar", -8.0, 0.1, 1.0, 1.5)
 		else:
 			Sfx.play("zombie_groan_%d" % (randi() % 3), -14.0, 0.15, 1.0, 0.4)
-	if _hp_bar:
+	if _hp_bar and dz > -42.0:
 		_hp_bar.look_at(game.camera.global_position, Vector3.UP, true)
 
 func _boss_update(delta: float, player: Node3D, dz: float) -> void:
@@ -158,7 +159,7 @@ func hit(dmg: float, pos: Vector3) -> void:
 	Sfx.play("zombie_hit", -10.0, 0.2, 1.0, 0.03)
 	var c: Dictionary = TIER_COLORS[(tier + (1 if is_boss else 0)) % TIER_COLORS.size()]
 	var goo: Color = Color(0.35, 0.75, 0.2) if tier == 0 and not is_boss else c["skin"]
-	FX.burst(get_parent(), pos, goo, 8, 0.09, 3.5, 0.45, 9.0, 50.0)
+	FX.burst(get_parent(), pos, goo, 6, 0.08, 3.2, 0.38, 9.0, 50.0)
 	_rig.flash(0.06)
 	if not is_boss:
 		position.z -= 0.12 if not is_brute else 0.03
