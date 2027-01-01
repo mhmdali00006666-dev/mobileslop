@@ -2,6 +2,11 @@ class_name FX
 extends RefCounted
 ## Static helpers for juicy one-shot effects: particle bursts, floating text, flashes.
 
+const MAX_ACTIVE_BURSTS := 14
+static var _active_bursts := 0
+static var _flash_mesh: SphereMesh
+static var _flash_materials: Dictionary = {}
+
 static func _particle_mat(color: Color, speed: float, spread: float, gravity: float, scale_min: float, scale_max: float, up_bias: float = 0.5) -> ParticleProcessMaterial:
 	var pm := ParticleProcessMaterial.new()
 	pm.direction = Vector3(0, up_bias, 1.0 - up_bias)
@@ -26,6 +31,9 @@ static func _particle_mat(color: Color, speed: float, spread: float, gravity: fl
 	return pm
 
 static func burst(parent: Node, pos: Vector3, color: Color, count: int = 16, size: float = 0.12, speed: float = 5.0, lifetime: float = 0.6, gravity: float = 9.0, spread: float = 60.0, emissive: bool = false) -> void:
+	if _active_bursts >= MAX_ACTIVE_BURSTS:
+		return
+	_active_bursts += 1
 	var p := GPUParticles3D.new()
 	p.one_shot = true
 	p.emitting = false
@@ -52,14 +60,21 @@ static func burst(parent: Node, pos: Vector3, color: Color, count: int = 16, siz
 	p.emitting = true
 	var tree := parent.get_tree()
 	if tree:
-		tree.create_timer(lifetime + 0.3).timeout.connect(p.queue_free)
+		tree.create_timer(lifetime + 0.3).timeout.connect(_release_burst.bind(p))
+	else:
+		_release_burst(p)
+
+static func _release_burst(p: GPUParticles3D) -> void:
+	if is_instance_valid(p):
+		p.queue_free()
+	_active_bursts = maxi(0, _active_bursts - 1)
 
 ## Floating 3D text (e.g. damage numbers / "+25").
 static func popup(parent: Node, pos: Vector3, text: String, color: Color = Color.WHITE, size: int = 96, rise: float = 1.2, time: float = 0.8) -> void:
 	var l := Label3D.new()
 	l.text = text
 	l.font = Globals.font("bold")
-	l.font_size = size
+	l.font_size = mini(size, 72)
 	# keep the on-screen size roughly constant: scale with distance to the camera
 	var dist := 12.0
 	if Globals.game and Globals.game.camera:
@@ -67,12 +82,12 @@ static func popup(parent: Node, pos: Vector3, text: String, color: Color = Color
 			dist = Globals.game.camera.size * 0.45
 		else:
 			dist = clampf(Globals.game.camera.global_position.distance_to(pos), 4.0, 60.0)
-	l.pixel_size = 0.0045 * (dist / 12.0)
-	l.outline_size = int(size * 0.18)
+	l.pixel_size = 0.0030 * (dist / 12.0)
+	l.outline_size = int(mini(size, 72) * 0.13)
 	l.outline_modulate = Color(0, 0, 0, 0.85)
 	l.modulate = color
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	l.no_depth_test = true
+	l.no_depth_test = false
 	l.position = pos
 	parent.add_child(l)
 	var tw := parent.create_tween()
@@ -87,28 +102,35 @@ static func flash(parent: Node, pos: Vector3, color: Color, radius: float = 0.25
 	var n := Node3D.new()
 	n.position = pos
 	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = radius
-	sm.height = radius * 2.0
-	sm.radial_segments = 10
-	sm.rings = 6
-	mi.mesh = sm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = color
-	m.emission_enabled = true
-	m.emission = color
-	m.emission_energy_multiplier = 4.0
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mi.material_override = m
+	if _flash_mesh == null:
+		_flash_mesh = SphereMesh.new()
+		_flash_mesh.radius = 0.5
+		_flash_mesh.height = 1.0
+		_flash_mesh.radial_segments = 8
+		_flash_mesh.rings = 4
+	mi.mesh = _flash_mesh
+	var key := color.to_html()
+	if not _flash_materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = color
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = 3.0
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_flash_materials[key] = m
+	mi.material_override = _flash_materials[key]
+	n.scale = Vector3.ONE * radius
 	n.add_child(mi)
-	var light := OmniLight3D.new()
-	light.light_color = color
-	light.light_energy = light_energy
-	light.omni_range = 4.0
-	light.shadow_enabled = false
-	n.add_child(light)
+	# Only large impact/boss flashes receive a real light. Muzzle flashes happen many times per second.
+	if light_energy >= 8.0:
+		var light := OmniLight3D.new()
+		light.light_color = color
+		light.light_energy = light_energy
+		light.omni_range = minf(4.0, radius * 3.0)
+		light.shadow_enabled = false
+		n.add_child(light)
 	parent.add_child(n)
 	var tw := parent.create_tween()
 	tw.tween_property(n, "scale", Vector3.ONE * 0.2, time)
