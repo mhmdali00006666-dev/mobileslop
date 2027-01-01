@@ -26,6 +26,10 @@ var _retry_label: Label
 var _best_label: Label
 var _mute_btn: Button
 var _t := 0.0
+var _popup_queue: Array[Dictionary] = []
+var _popup_busy := false
+var _popup_tween: Tween
+var _damage_tween: Tween
 
 func _ready() -> void:
 	_root = Control.new()
@@ -153,12 +157,16 @@ func _ready() -> void:
 	_root.add_child(_chips)
 
 	# ---- popup
-	_popup = _label("", 72, "title", Color(1, 0.9, 0.3))
+	_popup = _label("", 56, "title", Color(1, 0.9, 0.3))
 	_popup.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_popup.offset_top = 400
-	_popup.offset_bottom = 520
+	_popup.offset_left = 18
+	_popup.offset_right = -18
+	_popup.offset_top = 350
+	_popup.offset_bottom = 455
 	_popup.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_popup.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_popup.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_popup.clip_text = true
 	_popup.modulate.a = 0.0
 	_root.add_child(_popup)
 
@@ -264,10 +272,14 @@ func show_game_over(score: int, distance: int, kills: int, crates: int, tier: in
 	_go_stats.text = "SCORE  %d%s\nDISTANCE  %d m     TIER  %d\nKILLS  %d     GATES  %d\nBEST  %d" % [score, "   NEW BEST!" if new_best else "", distance, tier + 1, kills, crates, best]
 
 func set_score(v: int) -> void:
-	_score_label.text = str(v)
+	var value := str(v)
+	if _score_label.text != value:
+		_score_label.text = value
 
 func set_distance(m: float) -> void:
-	_dist_label.text = "%d m" % int(m)
+	var value := "%d m" % int(m)
+	if _dist_label.text != value:
+		_dist_label.text = value
 
 func set_hp(hp: float, max_hp: float) -> void:
 	_hp_bar.max_value = max_hp
@@ -304,21 +316,46 @@ func set_timers(p: Node) -> void:
 		parts.append("LAUNCHER %.0fs" % ceil(p.launcher_until - now))
 	if p.shield_until > now:
 		parts.append("SHIELD %.0fs" % ceil(p.shield_until - now))
-	_timers.text = "   ".join(parts)
+	var value := "   ".join(parts)
+	if _timers.text != value:
+		_timers.text = value
 
 func show_popup(text: String, color: Color = Color(1, 0.9, 0.3)) -> void:
-	_popup.text = text
+	# One readable message at a time; discard stale messages if rewards arrive in a burst.
+	if _popup_queue.size() >= 3:
+		_popup_queue.pop_front()
+	_popup_queue.append({"text": text, "color": color})
+	if not _popup_busy:
+		_show_next_popup()
+
+func _show_next_popup() -> void:
+	if _popup_queue.is_empty():
+		_popup_busy = false
+		return
+	_popup_busy = true
+	var item: Dictionary = _popup_queue.pop_front()
+	var message: String = item["text"]
+	var color: Color = item["color"]
+	_popup.text = message
 	_popup.add_theme_color_override("font_color", color)
+	var fitted_size := clampi(56 - maxi(0, message.length() - 12) * 2, 30, 56)
+	_popup.add_theme_font_size_override("font_size", fitted_size)
 	_popup.pivot_offset = _popup.size * 0.5
 	_popup.modulate.a = 1.0
-	_popup.scale = Vector2.ONE * 0.4
-	var tw := create_tween()
-	tw.tween_property(_popup, "scale", Vector2.ONE * 1.1, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_popup, "scale", Vector2.ONE, 0.15)
-	tw.tween_interval(0.7)
-	tw.tween_property(_popup, "modulate:a", 0.0, 0.35)
+	_popup.scale = Vector2.ONE * 0.72
+	_popup_tween = create_tween()
+	_popup_tween.tween_property(_popup, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_popup_tween.tween_interval(0.48)
+	_popup_tween.tween_property(_popup, "modulate:a", 0.0, 0.28)
+	_popup_tween.finished.connect(_on_popup_finished)
+
+func _on_popup_finished() -> void:
+	_popup_busy = false
+	_show_next_popup()
 
 func damage_flash() -> void:
+	if _damage_tween and _damage_tween.is_valid():
+		_damage_tween.kill()
 	_vignette.color.a = 0.35
-	var tw := create_tween()
-	tw.tween_property(_vignette, "color:a", 0.0, 0.4)
+	_damage_tween = create_tween()
+	_damage_tween.tween_property(_vignette, "color:a", 0.0, 0.4)
