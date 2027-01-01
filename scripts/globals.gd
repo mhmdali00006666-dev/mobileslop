@@ -18,12 +18,14 @@ var autopilot := false
 var shots_dir := ""
 var duration := 0.0
 var shot_interval := 3.0
+var perf_overlay_enabled := false
 
 var _models := {}
 var _font_cache := {}
 
 func _ready() -> void:
 	_parse_args()
+	_parse_perf_query()
 	_load_save()
 
 func _parse_args() -> void:
@@ -43,7 +45,14 @@ func _parse_args() -> void:
 			"--shot-interval":
 				i += 1
 				shot_interval = float(args[i])
+			"--perf-overlay":
+				perf_overlay_enabled = true
 		i += 1
+
+func _parse_perf_query() -> void:
+	if OS.has_feature("web"):
+		var query := str(JavaScriptBridge.eval("window.location.search"))
+		perf_overlay_enabled = perf_overlay_enabled or query.contains("perf=1")
 
 func _load_save() -> void:
 	var cfg := ConfigFile.new()

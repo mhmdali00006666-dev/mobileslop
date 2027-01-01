@@ -48,6 +48,17 @@ var _cam_base := Vector3.ZERO
 var _fps_check_t := 0.0
 var _low_fps_samples := 0
 var _adaptive_shadows_off := false
+var _perf_window_time := 0.0
+var _perf_window_frames := 0
+var _perf_frame_ms_sum := 0.0
+var _perf_frame_ms_max := 0.0
+var _perf_fps := 0.0
+var _perf_frame_ms_avg := 0.0
+var _perf_cpu_ms := 0.0
+var _perf_physics_ms := 0.0
+var _perf_draw_calls := 0
+var _perf_objects := 0
+var _perf_primitives := 0
 
 # autopilot
 var _ap_timer := 0.0
@@ -229,6 +240,7 @@ func _retry() -> void:
 # ------------------------------------------------------------------ frame loop
 func _process(delta: float) -> void:
 	_total_t += delta
+	_sample_performance(delta)
 	_update_adaptive_quality(delta)
 	if Globals.autopilot:
 		_autopilot(delta)
@@ -270,6 +282,31 @@ func _update_camera(delta: float, snap: bool) -> void:
 	camera.rotation.z = rz
 	if state == State.PLAYING and not CAM_ORTHO:
 		camera.position.y += sin(_run_t * 7.5) * 0.03 * player.speed_scale
+
+	
+func _sample_performance(delta: float) -> void:
+	_perf_window_time += delta
+	_perf_window_frames += 1
+	var frame_ms := delta * 1000.0
+	_perf_frame_ms_sum += frame_ms
+	_perf_frame_ms_max = maxf(_perf_frame_ms_max, frame_ms)
+	if _perf_window_time < 1.0:
+		return
+	_perf_fps = float(_perf_window_frames) / maxf(_perf_window_time, 0.001)
+	_perf_frame_ms_avg = _perf_frame_ms_sum / maxf(float(_perf_window_frames), 1.0)
+	_perf_cpu_ms = Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+	_perf_physics_ms = Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+	_perf_draw_calls = int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	_perf_objects = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
+	_perf_primitives = int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	if hud and Globals.perf_overlay_enabled:
+		hud.set_perf_stats(_perf_fps, _perf_frame_ms_avg, _perf_frame_ms_max, _perf_cpu_ms, _perf_physics_ms, _perf_draw_calls, _perf_objects, _perf_primitives, targets.size())
+	if Globals.perf_overlay_enabled:
+		print("[perf] fps=%.1f frame_avg=%.2fms frame_max=%.2fms cpu=%.2fms physics=%.2fms draw_calls=%d objects=%d primitives=%d targets=%d" % [_perf_fps, _perf_frame_ms_avg, _perf_frame_ms_max, _perf_cpu_ms, _perf_physics_ms, _perf_draw_calls, _perf_objects, _perf_primitives, targets.size()])
+	_perf_window_time = 0.0
+	_perf_window_frames = 0
+	_perf_frame_ms_sum = 0.0
+	_perf_frame_ms_max = 0.0
 
 func _update_adaptive_quality(delta: float) -> void:
 	_fps_check_t += delta

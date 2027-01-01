@@ -30,6 +30,7 @@ var _popup_queue: Array[Dictionary] = []
 var _popup_busy := false
 var _popup_tween: Tween
 var _damage_tween: Tween
+var _perf_label: Label
 
 func _ready() -> void:
 	_root = Control.new()
@@ -147,6 +148,15 @@ func _ready() -> void:
 	_mute_btn.pressed.connect(func(): Sfx.toggle_mute(); _update_mute())
 	_root.add_child(_mute_btn)
 	_update_mute()
+	if Globals.perf_overlay_enabled:
+		_perf_label = _label("FPS --", 18, "bold", Color(0.65, 1.0, 0.7))
+		_perf_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_perf_label.offset_left = 14
+		_perf_label.offset_right = 360
+		_perf_label.offset_top = -178
+		_perf_label.offset_bottom = -118
+		_perf_label.add_theme_font_size_override("font_size", 15)
+		_root.add_child(_perf_label)
 
 	# ---- bottom chips
 	_chips = _label("", 30, "bold", Color(1, 1, 1, 0.95))
@@ -270,6 +280,11 @@ func show_playing() -> void:
 func show_game_over(score: int, distance: int, kills: int, crates: int, tier: int, best: int, new_best: bool) -> void:
 	_game_over.visible = true
 	_go_stats.text = "SCORE  %d%s\nDISTANCE  %d m     TIER  %d\nKILLS  %d     GATES  %d\nBEST  %d" % [score, "   NEW BEST!" if new_best else "", distance, tier + 1, kills, crates, best]
+
+func set_perf_stats(fps: float, frame_avg_ms: float, frame_max_ms: float, cpu_ms: float, physics_ms: float, draw_calls: int, objects: int, primitives: int, target_count: int) -> void:
+	if _perf_label == null:
+		return
+	_perf_label.text = "FPS %.0f | FRAME %.1f/%.1f ms\nCPU %.1f | PHYS %.1f ms\nDRAW %d | OBJ %d | TRI %d | TGT %d" % [fps, frame_avg_ms, frame_max_ms, cpu_ms, physics_ms, draw_calls, objects, primitives, target_count]
 
 func set_score(v: int) -> void:
 	var value := str(v)
