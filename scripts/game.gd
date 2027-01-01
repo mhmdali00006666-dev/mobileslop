@@ -13,6 +13,15 @@ const CAM_LOOK := Vector3(0, 0.0, -8.0)
 const CAM_OFFSET_PERSP := Vector3(0, 4.1, 5.0)
 const CAM_LOOK_PERSP := Vector3(0, 0.9, -7.0)
 const MAX_ACTIVE_ZOMBIES := 28
+const TARGET_GRID_COLUMNS := 6
+const TARGET_GRID_ROWS := 24
+const TARGET_GRID_MIN_X := -6.0
+const TARGET_GRID_CELL_X := 2.0
+const TARGET_GRID_MIN_Z := -88.0
+const TARGET_GRID_CELL_Z := 4.0
+const BULLET_POOL_LIMIT := 112
+const RENDER_BASE_SIZE := Vector2i(720, 1280)
+const RENDER_SCALE_STEPS := [1.0, 0.86, 0.74, 0.64]
 
 var state: State = State.MENU
 var player: Player
@@ -23,6 +32,16 @@ var hud: HUD
 var entities: Node3D
 var targets: Array = []
 var sun: DirectionalLight3D
+var _render_viewport: SubViewport
+var _render_root: Node3D
+var _render_layer: CanvasLayer
+var _render_scale_index := 0
+var _high_fps_samples := 0
+var _active_zombies := 0
+var _bullet_pool: Array[Bullet] = []
+var _target_grid: Array = []
+var _used_target_cells: Array[int] = []
+var _empty_target_bucket: Array = []
 
 var score := 0
 var distance := 0.0
@@ -74,23 +93,27 @@ func _ready() -> void:
 	_rng.randomize()
 	_noise.seed = 1337
 	_noise.frequency = 1.5
+	_create_render_viewport()
+	for i in TARGET_GRID_COLUMNS * TARGET_GRID_ROWS:
+		_target_grid.append([])
 	_build_environment()
 	entities = Node3D.new()
 	entities.name = "Entities"
-	add_child(entities)
+	_render_root.add_child(entities)
 	player = Player.new()
 	player.name = "Player"
-	add_child(player)
+	_render_root.add_child(player)
 	player.setup(entities)
 	player.hp_changed.connect(func(hp, mx): hud.set_hp(hp, mx))
 	player.stats_changed.connect(func(): hud.set_stats(player))
 	player.died.connect(_on_player_died)
 	world = World.new()
 	world.name = "World"
-	add_child(world)
+	_render_root.add_child(world)
 	_build_camera()
 	hud = HUD.new()
 	hud.name = "HUD"
+	hud.layer = 1
 	add_child(hud)
 	_enter_menu()
 
@@ -98,6 +121,45 @@ func is_playing() -> bool:
 	return state == State.PLAYING
 
 # ------------------------------------------------------------------ scene setup
+func _create_render_viewport() -> void:
+	# Compatibility renderer lacks native 3D render scaling; an offscreen 3D viewport
+	# lets us adapt internal resolution without blurring the 2D HUD.
+	_render_viewport = SubViewport.new()
+	_render_viewport.name = "WorldViewport"
+	_render_viewport.size = RENDER_BASE_SIZE
+	_render_viewport.own_world_3d = true
+	_render_viewport.transparent_bg = false
+	_render_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(_render_viewport)
+	_render_root = Node3D.new()
+	_render_root.name = "World3D"
+	_render_viewport.add_child(_render_root)
+
+	_render_layer = CanvasLayer.new()
+	_render_layer.layer = 0
+	add_child(_render_layer)
+	var display := TextureRect.new()
+	display.name = "WorldDisplay"
+	display.texture = _render_viewport.get_texture()
+	display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	display.stretch_mode = TextureRect.STRETCH_SCALE
+	display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_render_layer.add_child(display)
+
+func _set_render_scale(next_index: int) -> void:
+	_render_scale_index = clampi(next_index, 0, RENDER_SCALE_STEPS.size() - 1)
+	if _render_viewport == null:
+		return
+	var scale := float(RENDER_SCALE_STEPS[_render_scale_index])
+	var new_size := Vector2i(
+		maxi(360, int(round(float(RENDER_BASE_SIZE.x) * scale))),
+		maxi(640, int(round(float(RENDER_BASE_SIZE.y) * scale)))
+	)
+	if _render_viewport.size != new_size:
+		_render_viewport.size = new_size
+		print("[perf] 3D resolution scale=%.2f internal=%dx%d" % [scale, new_size.x, new_size.y])
+
 func _build_environment() -> void:
 	var env := Environment.new()
 	var sky_mat := ProceduralSkyMaterial.new()
@@ -131,7 +193,7 @@ func _build_environment() -> void:
 	env.adjustment_saturation = 1.15
 	var we := WorldEnvironment.new()
 	we.environment = env
-	add_child(we)
+	_render_root.add_child(we)
 
 	sun = DirectionalLight3D.new()
 	sun.light_color = Color(1.0, 0.92, 0.8)
@@ -143,12 +205,12 @@ func _build_environment() -> void:
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.0
 	sun.rotation_degrees = Vector3(-62.0, 160.0, 0.0)
-	add_child(sun)
+	_render_root.add_child(sun)
 
 func _build_camera() -> void:
 	camera_rig = Node3D.new()
 	camera_rig.name = "CameraRig"
-	add_child(camera_rig)
+	_render_root.add_child(camera_rig)
 	camera = Camera3D.new()
 	camera.near = 0.3
 	camera.far = 400.0
@@ -177,6 +239,12 @@ func _enter_menu() -> void:
 	Sfx.play_music("menu_loop")
 
 func _reset_world() -> void:
+	FX.clear_pools()
+	_bullet_pool.clear()
+	_active_zombies = 0
+	for cell_id in _used_target_cells:
+		(_target_grid[cell_id] as Array).clear()
+	_used_target_cells.clear()
 	for t in targets:
 		if is_instance_valid(t):
 			t.queue_free()
@@ -233,6 +301,7 @@ func _on_player_died() -> void:
 	Globals.save()
 	hud.show_game_over(score, int(distance), kills, crates_cleared, tier, Globals.best_score, new_best)
 	print("[run] score=%d distance=%dm kills=%d gates=%d tier=%d difficulty=%.2f squad=%d weapon=%d rate=%.1f" % [score, int(distance), kills, crates_cleared, tier, difficulty, player.squad_size, player.weapon_tier, player.fire_rate])
+	print("[perf-final] fps=%.1f frame_avg=%.2fms frame_max=%.2fms cpu=%.2fms physics=%.2fms draws=%d objects=%d primitives=%d targets=%d resolution=%.2f" % [_perf_fps, _perf_frame_ms_avg, _perf_frame_ms_max, _perf_cpu_ms, _perf_physics_ms, _perf_draw_calls, _perf_objects, _perf_primitives, targets.size(), float(RENDER_SCALE_STEPS[_render_scale_index])])
 
 func _retry() -> void:
 	start_run()
@@ -300,7 +369,7 @@ func _sample_performance(delta: float) -> void:
 	_perf_objects = int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
 	_perf_primitives = int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 	if hud and Globals.perf_overlay_enabled:
-		hud.set_perf_stats(_perf_fps, _perf_frame_ms_avg, _perf_frame_ms_max, _perf_cpu_ms, _perf_physics_ms, _perf_draw_calls, _perf_objects, _perf_primitives, targets.size())
+		hud.set_perf_stats(_perf_fps, _perf_frame_ms_avg, _perf_frame_ms_max, _perf_cpu_ms, _perf_physics_ms, _perf_draw_calls, _perf_objects, _perf_primitives, targets.size(), float(RENDER_SCALE_STEPS[_render_scale_index]))
 	if Globals.perf_overlay_enabled:
 		print("[perf] fps=%.1f frame_avg=%.2fms frame_max=%.2fms cpu=%.2fms physics=%.2fms draw_calls=%d objects=%d primitives=%d targets=%d" % [_perf_fps, _perf_frame_ms_avg, _perf_frame_ms_max, _perf_cpu_ms, _perf_physics_ms, _perf_draw_calls, _perf_objects, _perf_primitives, targets.size()])
 	_perf_window_time = 0.0
@@ -313,18 +382,104 @@ func _update_adaptive_quality(delta: float) -> void:
 	if _fps_check_t < 2.0:
 		return
 	_fps_check_t = 0.0
-	var fps := Engine.get_frames_per_second()
-	if fps > 0 and fps < 42:
+	var fps := _perf_fps if _perf_fps > 0.0 else float(Engine.get_frames_per_second())
+	if fps > 0.0 and fps < 54.0:
 		_low_fps_samples += 1
+		_high_fps_samples = 0
 	else:
 		_low_fps_samples = maxi(0, _low_fps_samples - 1)
-	if _low_fps_samples >= 2 and not _adaptive_shadows_off and sun and is_instance_valid(sun):
-		sun.shadow_enabled = false
-		_adaptive_shadows_off = true
-		print("[perf] Reduced shadow cost because the device sustained under 42 FPS.")
+		if fps >= 61.0:
+			_high_fps_samples += 1
+		else:
+			_high_fps_samples = 0
+
+	if _low_fps_samples >= 2:
+		if not _adaptive_shadows_off and sun and is_instance_valid(sun):
+			sun.shadow_enabled = false
+			_adaptive_shadows_off = true
+			print("[perf] Disabled directional shadows after sustained low frame rate.")
+		if _render_scale_index < RENDER_SCALE_STEPS.size() - 1:
+			_set_render_scale(_render_scale_index + 1)
+		_low_fps_samples = 0
+	elif _high_fps_samples >= 6:
+		if _render_scale_index > 0:
+			_set_render_scale(_render_scale_index - 1)
+		elif _adaptive_shadows_off and sun and is_instance_valid(sun):
+			sun.shadow_enabled = true
+			_adaptive_shadows_off = false
+		_high_fps_samples = 0
 
 func camera_shake(amount: float) -> void:
 	_trauma = minf(1.0, _trauma + amount)
+
+func _physics_process(_delta: float) -> void:
+	_rebuild_target_grid()
+
+func _rebuild_target_grid() -> void:
+	for cell_id in _used_target_cells:
+		(_target_grid[cell_id] as Array).clear()
+	_used_target_cells.clear()
+	if player == null:
+		return
+	var player_z := player.global_position.z
+	for t in targets:
+		if not is_instance_valid(t) or not t.alive:
+			continue
+		var p: Vector3 = t.global_position
+		var x_cell := int(floor((p.x - TARGET_GRID_MIN_X) / TARGET_GRID_CELL_X))
+		var z_cell := int(floor((p.z - player_z - TARGET_GRID_MIN_Z) / TARGET_GRID_CELL_Z))
+		if x_cell < 0 or x_cell >= TARGET_GRID_COLUMNS or z_cell < 0 or z_cell >= TARGET_GRID_ROWS:
+			continue
+		var index := z_cell * TARGET_GRID_COLUMNS + x_cell
+		var bucket: Array = _target_grid[index]
+		if bucket.is_empty():
+			_used_target_cells.append(index)
+		bucket.append(t)
+
+func get_target_grid_cell(x_cell: int, z_cell: int) -> Array:
+	if x_cell < 0 or x_cell >= TARGET_GRID_COLUMNS or z_cell < 0 or z_cell >= TARGET_GRID_ROWS:
+		return _empty_target_bucket
+	return _target_grid[z_cell * TARGET_GRID_COLUMNS + x_cell]
+
+func damage_targets_in_radius(pos: Vector3, radius: float, damage: float) -> void:
+	var min_x := clampi(int(floor((pos.x - radius - TARGET_GRID_MIN_X) / TARGET_GRID_CELL_X)), 0, TARGET_GRID_COLUMNS - 1)
+	var max_x := clampi(int(floor((pos.x + radius - TARGET_GRID_MIN_X) / TARGET_GRID_CELL_X)), 0, TARGET_GRID_COLUMNS - 1)
+	var rel_min_z := pos.z - radius - player.global_position.z
+	var rel_max_z := pos.z + radius - player.global_position.z
+	var min_z := clampi(int(floor((rel_min_z - TARGET_GRID_MIN_Z) / TARGET_GRID_CELL_Z)), 0, TARGET_GRID_ROWS - 1)
+	var max_z := clampi(int(floor((rel_max_z - TARGET_GRID_MIN_Z) / TARGET_GRID_CELL_Z)), 0, TARGET_GRID_ROWS - 1)
+	for z_cell in range(min_z, max_z + 1):
+		for x_cell in range(min_x, max_x + 1):
+			for t in get_target_grid_cell(x_cell, z_cell):
+				if not is_instance_valid(t) or not t.alive:
+					continue
+				var tp: Vector3 = t.global_position
+				var reach := radius + float(t.hit_radius)
+				var dx := tp.x - pos.x
+				var dz := tp.z - pos.z
+				if dx * dx + dz * dz <= reach * reach:
+					t.hit(damage, Vector3(tp.x, 1.0, tp.z))
+
+func spawn_bullet(w: Dictionary, damage: float, velocity: Vector3, origin: Vector3) -> Bullet:
+	var bullet: Bullet = null
+	while not _bullet_pool.is_empty() and bullet == null:
+		var candidate: Bullet = _bullet_pool.pop_back()
+		if is_instance_valid(candidate):
+			bullet = candidate
+	if bullet == null:
+		bullet = Bullet.new()
+		entities.add_child(bullet)
+	bullet.setup(w, damage, velocity, origin)
+	return bullet
+
+func release_bullet(bullet: Bullet) -> void:
+	if not is_instance_valid(bullet):
+		return
+	bullet.deactivate()
+	if _bullet_pool.size() < BULLET_POOL_LIMIT and not _bullet_pool.has(bullet):
+		_bullet_pool.append(bullet)
+	else:
+		bullet.queue_free()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("mute"):
@@ -348,10 +503,17 @@ func _tap() -> void:
 
 # ------------------------------------------------------------------ spawning
 func register_target(t: Node) -> void:
+	if targets.has(t):
+		return
 	targets.append(t)
+	if t is Zombie and not t.is_boss:
+		_active_zombies += 1
 
 func unregister_target(t: Node) -> void:
-	targets.erase(t)
+	if targets.has(t):
+		targets.erase(t)
+		if t is Zombie and not t.is_boss:
+			_active_zombies = maxi(0, _active_zombies - 1)
 
 ## Called by World for every new 20 m chunk. near_z > far_z (we run toward -Z). Both lanes get zombies;
 ## the right lane also gets an upgrade gate.
@@ -376,11 +538,7 @@ func populate_chunk(near_z: float, far_z: float, chunk_index: int) -> void:
 		_spawn_gate(Vector3(bonus_x, 0, z), d)
 
 func _active_zombie_count() -> int:
-	var count := 0
-	for child in entities.get_children():
-		if child is Zombie and child.alive and not child.is_boss:
-			count += 1
-	return count
+	return _active_zombies
 
 func _spawn_zombie(pos: Vector3, brute: bool, d: float) -> Zombie:
 	if _active_zombie_count() >= MAX_ACTIVE_ZOMBIES:

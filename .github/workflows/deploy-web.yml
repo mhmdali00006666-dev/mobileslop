@@ -34,7 +34,7 @@ jobs:
       - name: Import project and register global classes
         run: godot --headless --path . --editor --quit
       - name: Headless gameplay smoke test
-        run: timeout 50s godot --headless --path . -- --autopilot --duration 25
+        run: timeout 50s godot --headless --path . -- --autopilot --duration 25 --perf-overlay
       - name: Export Web
         run: mkdir -p build && godot --headless --verbose --path . --export-release "Web" build/index.html
       - name: Prepare Pages artifact

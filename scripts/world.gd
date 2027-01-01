@@ -87,7 +87,55 @@ func _decorate(seg: Node3D) -> void:
 		prop.position = Vector3(side * _rng.randf_range(4.8, 5.4), 0.15, _rng.randf_range(-19.0, -1.0))
 		prop.rotation.y = _rng.randf_range(-0.3, 0.3) + (0.0 if _rng.randf() < 0.5 else PI)
 		props.add_child(prop)
+	_batch_static_meshes(props)
 	_disable_shadow_casting(props)
+
+func _batch_static_meshes(root: Node3D) -> void:
+	# Group identical static mesh/material pairs into per-segment MultiMeshes.
+	# Each segment remains its own culling unit rather than one world-sized instance.
+	var groups: Dictionary = {}
+	var root_inverse := root.global_transform.affine_inverse()
+	for child in root.get_children():
+		for mesh_node in Globals.all_mesh_instances(child):
+			var mi := mesh_node as MeshInstance3D
+			if mi.mesh == null or mi.skeleton != NodePath(""):
+				continue
+			var materials: Array = []
+			var material_ids := PackedStringArray()
+			for surface in mi.mesh.get_surface_count():
+				var material: Material = mi.get_active_material(surface)
+				materials.append(material)
+				material_ids.append("0" if material == null else str(material.get_instance_id()))
+			var key := str(mi.mesh.get_instance_id()) + "|" + ",".join(material_ids)
+			if not groups.has(key):
+				groups[key] = {"mesh": mi.mesh, "materials": materials, "transforms": [], "sources": []}
+			var group: Dictionary = groups[key]
+			group["transforms"].append(root_inverse * mi.global_transform)
+			group["sources"].append(mi)
+	for key in groups:
+		var group: Dictionary = groups[key]
+		var transforms: Array = group["transforms"]
+		if transforms.size() < 2:
+			continue
+		var multi := MultiMesh.new()
+		multi.transform_format = MultiMesh.TRANSFORM_3D
+		multi.mesh = group["mesh"]
+		multi.instance_count = transforms.size()
+		multi.visible_instance_count = transforms.size()
+		for i in transforms.size():
+			multi.set_instance_transform(i, transforms[i])
+		multi.custom_aabb = AABB(Vector3(-28, -2, -24), Vector3(56, 38, 48))
+		var instance := MultiMeshInstance3D.new()
+		instance.multimesh = multi
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		instance.extra_cull_margin = 2.0
+		var override_materials: Array = group["materials"]
+		for surface in override_materials.size():
+			if override_materials[surface] != null:
+				instance.set_surface_override_material(surface, override_materials[surface])
+		root.add_child(instance)
+		for source in group["sources"]:
+			(source as MeshInstance3D).visible = false
 
 func _disable_shadow_casting(root: Node) -> void:
 	for mesh in Globals.all_mesh_instances(root):

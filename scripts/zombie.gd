@@ -36,6 +36,7 @@ var _hp_bar: Node3D
 var _hp_fill: MeshInstance3D
 var _attack_cd := 0.0
 var _home_x := 0.0
+var _last_animation_frame := -1
 
 func _ready() -> void:
 	_model = Globals.model("boss" if is_boss else ("zombie_brute" if is_brute else "zombie"))
@@ -98,6 +99,12 @@ func _process(delta: float) -> void:
 		return
 	var player: Node3D = game.player
 	var dz := global_position.z - player.global_position.z   # negative while ahead of the player
+	if not is_boss:
+		var render_visible := dz > -64.0
+		if _model.visible != render_visible:
+			_model.visible = render_visible
+		if _hp_bar and _hp_bar.visible != render_visible:
+			_hp_bar.visible = render_visible
 	if is_boss:
 		_boss_update(delta, player, dz)
 		return
@@ -114,7 +121,9 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 	var stride := speed / 1.6
-	if absf(dz) <= 55.0:
+	var frame_index := Engine.get_process_frames()
+	var animate_now := absf(dz) <= 26.0 or ((frame_index + get_instance_id()) % 2 == 0)
+	if animate_now and absf(dz) <= 64.0:
 		_rig.shamble(_t * stride, _phase, _limp, is_brute)
 	_groan_timer -= delta
 	if _groan_timer <= 0.0 and dz > -30.0:

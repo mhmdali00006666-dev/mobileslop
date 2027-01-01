@@ -215,14 +215,16 @@ func _fire(s: Dictionary, index: int) -> void:
 	var muzzle: Node3D = s["muzzle"]
 	var model: Node3D = s["node"]
 	var origin: Vector3 = muzzle.global_position if muzzle and is_instance_valid(muzzle) else model.global_position + Vector3(0.1, 1.3, -0.8)
-	var b := Bullet.new()
-	b.setup(w, weapon_damage())
-	# side soldiers converge their fire toward the leader's line ~22 m ahead
+	# Side soldiers converge their fire toward the leader's line ~22 m ahead.
 	var off: Vector2 = FORMATION[index]
 	var speed: float = w["speed"]
-	b.velocity = Vector3(-off.x * speed / 22.0, 0, -speed)
-	_bullet_parent.add_child(b)
-	b.global_position = origin
+	var shot_velocity := Vector3(-off.x * speed / 22.0, 0, -speed)
+	if Globals.game:
+		Globals.game.spawn_bullet(w, weapon_damage(), shot_velocity, origin)
+	else:
+		var b := Bullet.new()
+		_bullet_parent.add_child(b)
+		b.setup(w, weapon_damage(), shot_velocity, origin)
 	s["recoil"] = 1.0
 	FX.flash(_bullet_parent, origin + Vector3(0, 0, -0.15), w["flash"], 0.16 * float(w["scale"]), 3.0, 0.05)
 	Sfx.play(w["sfx"], w["sfx_db"] + 1.5 * (squad_size - 1), 0.12, 1.0, 0.04)
