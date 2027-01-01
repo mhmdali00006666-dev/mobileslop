@@ -4,7 +4,7 @@ extends Node3D
 enum State { MENU, PLAYING, GAME_OVER }
 
 # Camera: high-angle orthographic "isometric" view down the road. Set ORTHO=false for the old perspective cam.
-const CAM_ORTHO := true
+const CAM_ORTHO := false
 const CAM_PITCH_DEG := 48.0
 const CAM_YAW_DEG := 0.0
 const CAM_SIZE := 21.0
