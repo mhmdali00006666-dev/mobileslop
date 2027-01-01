@@ -62,22 +62,26 @@ jobs:
           import statistics
           from pathlib import Path
 
-          pattern = re.compile(r"\\[perf\\] fps=([0-9.]+) frame_avg=([0-9.]+)ms frame_max=([0-9.]+)ms cpu=([0-9.]+)ms physics=([0-9.]+)ms draw_calls=([0-9]+) objects=([0-9]+) primitives=([0-9]+) targets=([0-9]+)")
+          pattern = re.compile(r"fps=([0-9.]+) frame_avg=([0-9.]+)ms frame_max=([0-9.]+)ms cpu=([0-9.]+)ms physics=([0-9.]+)ms draw_calls=([0-9]+) objects=([0-9]+) primitives=([0-9]+) targets=([0-9]+)")
           def read(path):
               rows = []
               for line in Path(path).read_text(errors="replace").splitlines():
-                  m = pattern.search(line)
-                  if m:
-                      rows.append([float(x) for x in m.groups()])
+                  if "[perf] fps=" not in line:
+                      continue
+                  match = pattern.search(line)
+                  if match:
+                      rows.append([float(value) for value in match.groups()])
               if len(rows) < 5:
                   raise SystemExit(f"Not enough profiler samples in {path}: {len(rows)}")
-              return rows
+              return rows[2:]
           before = read("/tmp/baseline-benchmark.log")
           after = read("/tmp/gameplay-smoke.log")
           labels = ["FPS", "frame_avg_ms", "frame_max_ms", "CPU_ms", "physics_ms", "draw_calls", "objects", "primitives", "targets"]
-          for i, label in enumerate(labels):
-              print(f"[A/B] {label}: before={statistics.median(r[i] for r in before):.2f} after={statistics.median(r[i] for r in after):.2f}")
-          print("[A/B] GPU frame time is unavailable in the headless Compatibility-renderer benchmark; draw/object/primitive counters are expected to be zero there.")
+          for index, label in enumerate(labels):
+              old = statistics.median(row[index] for row in before)
+              new = statistics.median(row[index] for row in after)
+              print(f"[A/B] {label}: before={old:.2f} after={new:.2f}")
+          print("[A/B] GPU time is unavailable in this headless Compatibility-renderer benchmark; draw/object/primitive counters are not hardware measurements.")
           PY
       - name: Export Web
         run: mkdir -p build && godot --headless --verbose --path . --export-release "Web" build/index.html
