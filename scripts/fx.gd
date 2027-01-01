@@ -121,7 +121,7 @@ static func flash(parent: Node, pos: Vector3, color: Color, radius: float = 0.25
 		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		_flash_materials[key] = m
 	mi.material_override = _flash_materials[key]
-	n.scale = Vector3.ONE * radius
+	n.scale = Vector3.ONE * radius * 2.0
 	n.add_child(mi)
 	# Only large impact/boss flashes receive a real light. Muzzle flashes happen many times per second.
 	if light_energy >= 8.0:
