@@ -25,6 +25,7 @@ jobs:
         with:
           version: 4.7.2
           use-dotnet: false
+          include-templates: true
       - name: Export Web
         run: godot --headless --path . --editor --quit && mkdir -p build && godot --headless --path . --export-release "Web" build/index.html
       - name: Prepare Pages artifact
