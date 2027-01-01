@@ -281,11 +281,10 @@ func show_game_over(score: int, distance: int, kills: int, crates: int, tier: in
 	_game_over.visible = true
 	_go_stats.text = "SCORE  %d%s\nDISTANCE  %d m     TIER  %d\nKILLS  %d     GATES  %d\nBEST  %d" % [score, "   NEW BEST!" if new_best else "", distance, tier + 1, kills, crates, best]
 
-func set_perf_stats(fps: float, frame_avg_ms: float, frame_max_ms: float, cpu_ms: float, physics_ms: float, draw_calls: int, objects: int, primitives: int, target_count: int) -> void:
+func set_perf_stats(fps: float, frame_avg_ms: float, frame_max_ms: float, cpu_ms: float, physics_ms: float, draw_calls: int, objects: int, primitives: int, target_count: int, resolution_scale: float = 1.0) -> void:
 	if _perf_label == null:
 		return
-	_perf_label.text = "FPS %.0f | FRAME %.1f/%.1f ms\nCPU %.1f | PHYS %.1f ms\nDRAW %d | OBJ %d | TRI %d | TGT %d" % [fps, frame_avg_ms, frame_max_ms, cpu_ms, physics_ms, draw_calls, objects, primitives, target_count]
-
+	_perf_label.text = "FPS %.0f | FRAME %.1f/%.1f ms\nCPU %.1f | PHYS %.1f ms\nDRAW %d | OBJ %d | TRI %d | TGT %d | 3D %.0f%%" % [fps, frame_avg_ms, frame_max_ms, cpu_ms, physics_ms, draw_calls, objects, primitives, target_count, resolution_scale * 100.0]
 func set_score(v: int) -> void:
 	var value := str(v)
 	if _score_label.text != value:
