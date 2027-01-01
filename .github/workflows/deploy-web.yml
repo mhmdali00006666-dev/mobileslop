@@ -26,7 +26,7 @@ jobs:
           version: 4.7.2
           use-dotnet: false
       - name: Export Web
-        run: godot --headless --path . --editor --quit && godot --headless --path . --export-release "Web" build
+        run: godot --headless --path . --editor --quit && mkdir -p build && godot --headless --path . --export-release "Web" build/index.html
       - name: Prepare Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
