@@ -44,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      # Retry deployment after allowing the preview branch in github-pages environment
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
