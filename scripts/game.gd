@@ -12,6 +12,7 @@ const CAM_DIST := 45.0
 const CAM_LOOK := Vector3(0, 0.0, -8.0)
 const CAM_OFFSET_PERSP := Vector3(0, 4.1, 5.0)
 const CAM_LOOK_PERSP := Vector3(0, 0.9, -7.0)
+const MAX_ACTIVE_ZOMBIES := 28
 
 var state: State = State.MENU
 var player: Player
@@ -44,6 +45,9 @@ var _run_t := 0.0
 var _last_milestone := 0
 var _speed_target := 1.0
 var _cam_base := Vector3.ZERO
+var _fps_check_t := 0.0
+var _low_fps_samples := 0
+var _adaptive_shadows_off := false
 
 # autopilot
 var _ap_timer := 0.0
@@ -53,6 +57,8 @@ var _total_t := 0.0
 var _ap_runs := 0
 
 func _ready() -> void:
+	Engine.max_fps = 120
+	Engine.physics_ticks_per_second = 60
 	Globals.game = self
 	_rng.randomize()
 	_noise.seed = 1337
@@ -101,14 +107,9 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.0
 	env.tonemap_white = 1.0
-	env.ssao_enabled = true
-	env.ssao_radius = 1.5
-	env.ssao_intensity = 2.5
-	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_bloom = 0.08
-	env.glow_hdr_threshold = 1.1
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# Mobile/Web preset: SSAO and glow are expensive full-screen passes on GL Compatibility.
+	env.ssao_enabled = false
+	env.glow_enabled = false
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.86, 0.72, 0.6)
 	env.fog_density = 0.006 if CAM_ORTHO else 0.012
@@ -125,14 +126,11 @@ func _build_environment() -> void:
 	sun.light_color = Color(1.0, 0.92, 0.8)
 	sun.light_energy = 1.6
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 110.0
-	sun.directional_shadow_split_1 = 0.1
-	sun.directional_shadow_split_2 = 0.25
-	sun.directional_shadow_split_3 = 0.5
-	sun.directional_shadow_fade_start = 0.9
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.5
+	# One shadow map avoids the four-split cascade cost on mobile browsers.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 72.0
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.0
 	sun.rotation_degrees = Vector3(-62.0, 160.0, 0.0)
 	add_child(sun)
 
@@ -231,6 +229,7 @@ func _retry() -> void:
 # ------------------------------------------------------------------ frame loop
 func _process(delta: float) -> void:
 	_total_t += delta
+	_update_adaptive_quality(delta)
 	if Globals.autopilot:
 		_autopilot(delta)
 	else:
@@ -272,6 +271,21 @@ func _update_camera(delta: float, snap: bool) -> void:
 	if state == State.PLAYING and not CAM_ORTHO:
 		camera.position.y += sin(_run_t * 7.5) * 0.03 * player.speed_scale
 
+func _update_adaptive_quality(delta: float) -> void:
+	_fps_check_t += delta
+	if _fps_check_t < 2.0:
+		return
+	_fps_check_t = 0.0
+	var fps := Engine.get_frames_per_second()
+	if fps > 0 and fps < 42:
+		_low_fps_samples += 1
+	else:
+		_low_fps_samples = maxi(0, _low_fps_samples - 1)
+	if _low_fps_samples >= 2 and not _adaptive_shadows_off and sun and is_instance_valid(sun):
+		sun.shadow_enabled = false
+		_adaptive_shadows_off = true
+		print("[perf] Reduced shadow cost because the device sustained under 42 FPS.")
+
 func camera_shake(amount: float) -> void:
 	_trauma = minf(1.0, _trauma + amount)
 
@@ -308,7 +322,8 @@ func populate_chunk(near_z: float, far_z: float, chunk_index: int) -> void:
 	var d := difficulty
 	var zombie_x := Globals.LANE_ZOMBIE_X
 	var bonus_x := Globals.LANE_BONUS_X
-	var n := clampi(int(3.0 + d * 1.3 + _rng.randf() * 2.0), 2, 12)
+	var n := clampi(int(3.0 + d * 1.3 + _rng.randf() * 2.0), 2, 8)
+	n = mini(n, maxi(0, MAX_ACTIVE_ZOMBIES - _active_zombie_count()))
 	var brute_chance := 0.0 if d < 0.7 else clampf(0.08 + d * 0.04, 0.0, 0.35)
 	for i in n:
 		var z := _rng.randf_range(far_z + 1.0, near_z - 1.0)
@@ -323,7 +338,16 @@ func populate_chunk(near_z: float, far_z: float, chunk_index: int) -> void:
 		var z := _rng.randf_range(far_z + 3.0, near_z - 3.0)
 		_spawn_gate(Vector3(bonus_x, 0, z), d)
 
+func _active_zombie_count() -> int:
+	var count := 0
+	for child in entities.get_children():
+		if child is Zombie and child.alive and not child.is_boss:
+			count += 1
+	return count
+
 func _spawn_zombie(pos: Vector3, brute: bool, d: float) -> Zombie:
+	if _active_zombie_count() >= MAX_ACTIVE_ZOMBIES:
+		return null
 	var z := Zombie.new()
 	z.configure(d, brute, tier)
 	entities.add_child(z)
