@@ -117,9 +117,16 @@ func _batch_static_meshes(root: Node3D) -> void:
 		var transforms: Array = group["transforms"]
 		if transforms.size() < 2:
 			continue
+		# MultiMeshInstance3D exposes one GeometryInstance material override, not per-surface overrides.
+		# Duplicate the mesh resource and assign each active material to its corresponding surface.
+		var batch_mesh: Mesh = (group["mesh"] as Mesh).duplicate()
+		var surface_materials: Array = group["materials"]
+		for surface in surface_materials.size():
+			if surface_materials[surface] != null:
+				batch_mesh.surface_set_material(surface, surface_materials[surface])
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
-		multi.mesh = group["mesh"]
+		multi.mesh = batch_mesh
 		multi.instance_count = transforms.size()
 		multi.visible_instance_count = transforms.size()
 		for i in transforms.size():
@@ -129,10 +136,6 @@ func _batch_static_meshes(root: Node3D) -> void:
 		instance.multimesh = multi
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		instance.extra_cull_margin = 2.0
-		var override_materials: Array = group["materials"]
-		for surface in override_materials.size():
-			if override_materials[surface] != null:
-				instance.set_surface_override_material(surface, override_materials[surface])
 		root.add_child(instance)
 		for source in group["sources"]:
 			(source as MeshInstance3D).visible = false

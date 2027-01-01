@@ -34,7 +34,14 @@ jobs:
       - name: Import project and register global classes
         run: godot --headless --path . --editor --quit
       - name: Headless gameplay smoke test
-        run: timeout 50s godot --headless --path . -- --autopilot --duration 25 --perf-overlay
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout 50s godot --headless --path . -- --autopilot --duration 25 --perf-overlay 2>&1 | tee /tmp/gameplay-smoke.log
+          if grep -E "SCRIPT ERROR:|ERROR: Failed to load script|ERROR: Invalid call" /tmp/gameplay-smoke.log; then
+            echo "Gameplay smoke test produced script/runtime errors."
+            exit 1
+          fi
       - name: Export Web
         run: mkdir -p build && godot --headless --verbose --path . --export-release "Web" build/index.html
       - name: Prepare Pages artifact
