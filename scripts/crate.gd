@@ -29,26 +29,26 @@ func _ready() -> void:
 	add_child(_model)
 	_number = Label3D.new()
 	_number.font = Globals.font("bold")
-	_number.font_size = 220
-	_number.pixel_size = 0.005
-	_number.outline_size = 44
+	_number.font_size = 160
+	_number.pixel_size = 0.0038
+	_number.outline_size = 28
 	_number.outline_modulate = Color(0.05, 0.05, 0.05)
 	_number.position = Vector3(0, 1.05, 0.55)
 	# tilt the number toward the high-angle camera so it is not foreshortened
 	if Globals.game and Globals.game.camera and Globals.game.camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
 		_number.rotation.x = -deg_to_rad(Globals.game.CAM_PITCH_DEG)
-	_number.no_depth_test = true
-	_number.render_priority = 1
+	_number.no_depth_test = false
+	_number.render_priority = 0
 	add_child(_number)
 	_title = Label3D.new()
 	_title.font = Globals.font("bold")
-	_title.font_size = 84
-	_title.pixel_size = 0.0085
-	_title.outline_size = 20
+	_title.font_size = 56
+	_title.pixel_size = 0.0055
+	_title.outline_size = 14
 	_title.outline_modulate = Color(0, 0, 0, 0.9)
 	_title.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_title.position = Vector3(0, 2.4, 0)
-	_title.no_depth_test = true
+	_title.no_depth_test = false
 	add_child(_title)
 	_refresh()
 
@@ -76,7 +76,7 @@ func _process(delta: float) -> void:
 	_t += delta
 	_punch = lerpf(_punch, 0.0, 1.0 - exp(-delta * 14.0))
 	_model.scale = Vector3.ONE * (1.0 + _punch * 0.1)
-	_title.position.y = 2.4 + sin(_t * 2.5) * 0.06
+	_title.position.y = 2.2 + sin(_t * 2.5) * 0.05
 	var game = Globals.game
 	if game == null or not game.is_playing():
 		return
