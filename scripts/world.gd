@@ -2,7 +2,7 @@ class_name World
 extends Node3D
 ## Streams road segments + side props ahead of the player and asks the game to populate each new chunk.
 
-const SEGMENT_COUNT := 9
+const SEGMENT_COUNT := 8
 const BUILDINGS := ["building_a", "building_b", "building_c"]
 const SIDEWALK_PROPS := ["barrier", "sandbag", "car_wreck", "tree_dead", "barrier", "sandbag"]
 
@@ -39,6 +39,7 @@ func _make_segment() -> Node3D:
 	segments.append(seg)
 	var road := Globals.model("road_segment")
 	road.name = "Road"
+	_disable_shadow_casting(road)
 	seg.add_child(road)
 	var props := Node3D.new()
 	props.name = "Props"
@@ -60,7 +61,7 @@ func _decorate(seg: Node3D) -> void:
 		c.queue_free()
 	# buildings: two per side, inner row and a taller outer row for skyline depth
 	for side: float in [-1.0, 1.0]:
-		for slot: int in [0, 1]:
+		for slot: int in [0]:
 			var zc := -4.0 - 10.0 * slot + _rng.randf_range(-0.6, 0.6)
 			var b := Globals.model(BUILDINGS[_rng.randi() % BUILDINGS.size()])
 			b.position = Vector3(side * (10.2 + _rng.randf_range(0.0, 1.5)), 0, zc)
@@ -79,13 +80,18 @@ func _decorate(seg: Node3D) -> void:
 		lamp.rotation.y = PI * 0.5 if side < 0 else -PI * 0.5
 		props.add_child(lamp)
 	# sidewalk clutter
-	var n := _rng.randi_range(1, 3)
+	var n := _rng.randi_range(1, 2)
 	for i in n:
 		var side := -1.0 if _rng.randf() < 0.5 else 1.0
 		var prop := Globals.model(SIDEWALK_PROPS[_rng.randi() % SIDEWALK_PROPS.size()])
 		prop.position = Vector3(side * _rng.randf_range(4.8, 5.4), 0.15, _rng.randf_range(-19.0, -1.0))
 		prop.rotation.y = _rng.randf_range(-0.3, 0.3) + (0.0 if _rng.randf() < 0.5 else PI)
 		props.add_child(prop)
+	_disable_shadow_casting(props)
+
+func _disable_shadow_casting(root: Node) -> void:
+	for mesh in Globals.all_mesh_instances(root):
+		(mesh as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func update_streaming(player_z: float) -> void:
 	# recycle segments that are far behind the player
